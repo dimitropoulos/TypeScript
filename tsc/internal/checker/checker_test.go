@@ -3,6 +3,7 @@ package checker_test
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -275,4 +276,50 @@ export type Initial = Box<"first">;
 	assert.Equal(t, c.GetTypeAtLocation(file.Statements.Nodes[1].AsTypeAliasDeclaration().Type), initial)
 	assert.Equal(t, c.TypeToString(initial), "Initial")
 	assert.Equal(t, len(c.GetDiagnostics(t.Context(), file)), 0)
+}
+
+// Not parallel, since it measures the heap.
+func TestPrintingTypesDoesNotRetainNodes(t *testing.T) { //nolint:paralleltest
+	fs := vfstest.FromMap(map[string]string{
+		"/foo.ts": `declare const foo: {
+  method: (first: { a: string; b: number }, second: { c: () => string }) => { d: () => void };
+  nested: { e: { f: { g: { h: "h" } } } };
+};`,
+		"/tsconfig.json": `{ "compilerOptions": { "noLib": true }, "files": ["foo.ts"] }`,
+	}, tspath.CaseInsensitive /*caseSensitivity*/)
+	fs = bundled.WrapFS(fs)
+
+	host := compiler.NewCompilerHost(fs, bundled.LibPath(), nil, nil, nil)
+	parsed, errors := tsoptions.GetParsedCommandLineOfConfigFile("/tsconfig.json", &core.CompilerOptions{}, nil, tsoptions.NewDefaultParseConfigHost(fs), nil)
+	assert.Equal(t, len(errors), 0, "Expected no errors in parsed command line")
+
+	p, err := compiler.NewProgram(t.Context(), compiler.ProgramOptions{
+		Config: parsed,
+		Host:   host,
+	})
+	assert.NilError(t, err)
+	p.BindSourceFiles()
+	c, done := p.GetTypeChecker(t.Context())
+	defer done()
+
+	file := p.GetSourceFile("/foo.ts")
+	name := file.Statements.Nodes[0].AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0].Name()
+	typ := c.GetTypeAtLocation(name)
+	expected := c.TypeToString(typ)
+
+	heapAfterPrinting := func(count int) int64 {
+		for range count {
+			assert.Equal(t, c.TypeToString(typ), expected)
+			assert.Equal(t, c.TypeToStringEx(typ, file.AsNode(), checker.TypeFormatFlagsNone, nil), expected)
+		}
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		runtime.KeepAlive(c)
+		return int64(stats.HeapAlloc)
+	}
+
+	before := heapAfterPrinting(10)
+	grown := heapAfterPrinting(2000) - before
+	assert.Assert(t, grown < 1<<20, "printing the same type 4000 times retained %d bytes", grown)
 }

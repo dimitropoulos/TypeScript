@@ -286,18 +286,31 @@ func NewNodeBuilderEx(ch *Checker, e *printer.EmitContext, idToSymbol map[*ast.I
 }
 
 func (c *Checker) getNodeBuilder() (*NodeBuilder, func()) {
-	releaseNodes := func() {
-		c.typeToStringNodebuilder.EmitContext().Factory.ReleaseArenas() // Allow any allocated nodes to be freed if they're no longer in a cache
-		if c.typeToStringNodebuilder.impl.ctx == nil {
-			// Nested operations return during the outermost operation, so only the outermost one clears.
-			c.typeToStringNodebuilder.EmitContext().ClearDisplayTypeArguments()
-		}
+	if c.typeToStringNodebuilder == nil {
+		c.typeToStringNodebuilder = c.getNodeBuilderEx(nil /*idToSymbol*/)
 	}
-	if c.typeToStringNodebuilder != nil {
-		return c.typeToStringNodebuilder, releaseNodes
+	c.typeToStringNodebuilderUses++
+	return c.typeToStringNodebuilder, c.releaseNodeBuilder
+}
+
+func (c *Checker) releaseNodeBuilder() {
+	c.typeToStringNodebuilderUses--
+	if c.typeToStringNodebuilderUses == 0 {
+		// Nested operations return during the outermost operation, so only the outermost one releases the nodes.
+		// This counts uses rather than checking for an active context, since a panic that is recovered by the
+		// caller (as when tracing types) skips popping the context.
+		c.typeToStringNodebuilder.releaseNodes()
 	}
-	c.typeToStringNodebuilder = c.getNodeBuilderEx(nil /*idToSymbol*/)
-	return c.typeToStringNodebuilder, releaseNodes
+}
+
+// releaseNodes drops everything keyed by, or pointing to, the nodes built so far. The checker's node builder
+// lives as long as the checker, so anything left behind is retained for every type that is ever printed.
+func (b *NodeBuilder) releaseNodes() {
+	b.ctxStack = b.ctxStack[:0]
+	b.impl.ctx = nil
+	b.impl.links = core.LinkStore[*ast.Node, NodeBuilderLinks]{}
+	b.impl.idToSymbol = make(map[*ast.IdentifierNode]*ast.Symbol)
+	b.impl.e.Reset()
 }
 
 func (c *Checker) getNodeBuilderEx(idToSymbol map[*ast.IdentifierNode]*ast.Symbol) *NodeBuilder {

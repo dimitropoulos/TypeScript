@@ -1,7 +1,9 @@
 package checker
 
 import (
+	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -50,6 +52,41 @@ func TestTracerPushPreservesEndArgMutations(t *testing.T) {
 	variances, ok := endEvent.Args["variances"].([]any)
 	assert.Assert(t, ok)
 	assert.DeepEqual(t, variances, []any{"out"})
+}
+
+func TestTypesLargerThanTheWriteBufferAreComplete(t *testing.T) {
+	t.Parallel()
+
+	fsys := vfstest.FromMap(fstest.MapFS{
+		"/trace":              &fstest.MapFile{Mode: fs.ModeDir},
+		"/trace/types_0.json": &fstest.MapFile{Data: []byte("left over from an earlier run")},
+	}, tspath.CaseSensitive)
+
+	tr, err := tracing.StartTracing(fsys, "/trace", "", true /*deterministic*/)
+	assert.NilError(t, err)
+
+	const count = 20_000
+	tracer := tr.NewTypeTracer(0)
+	for i := range count {
+		data := &IntrinsicType{intrinsicName: "any"}
+		typ := data.AsType()
+		typ.id, typ.flags, typ.kind = TypeId(i+1), TypeFlagsAny, typeKindIntrinsic
+		tracer.RecordType(wrapType(typ))
+	}
+	assert.NilError(t, tr.StopTracing())
+
+	typesText, ok := fsys.ReadFile("/trace/types_0.json")
+	assert.Assert(t, ok)
+	assert.Assert(t, len(typesText) > 1024*1024)
+
+	// The ID of a type is its line number.
+	lines := strings.Split(strings.TrimSuffix(typesText, "\n"), "\n")
+	assert.Equal(t, len(lines), count)
+	assert.Assert(t, strings.HasPrefix(lines[count-1], fmt.Sprintf(`{"id":%d,`, count)))
+
+	var types []tracing.TypeDescriptor
+	assert.NilError(t, json.Unmarshal([]byte(typesText), &types))
+	assert.Equal(t, len(types), count)
 }
 
 type testTraceEvent struct {

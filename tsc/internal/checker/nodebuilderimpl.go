@@ -3310,8 +3310,8 @@ func (b *NodeBuilderImpl) visitAndTransformType(t *Type, transform func(b *NodeB
 	// Display type arguments are cleared after each operation, and outer type
 	// parameters are written only at their first occurrence in an operation,
 	// so skip the cache when display flags are set.
-	canUseCache := b.ctx.maxExpansionDepth < 0 && b.ctx.flags&displayFlags == 0
-	if canUseCache && b.ctx.enclosingDeclaration != nil && b.links.Has(b.ctx.enclosingDeclaration) {
+	canUseCache := b.ctx.enclosingDeclaration != nil && b.ctx.maxExpansionDepth < 0 && b.ctx.flags&displayFlags == 0
+	if canUseCache && b.links.Has(b.ctx.enclosingDeclaration) {
 		links := b.links.Get(b.ctx.enclosingDeclaration)
 		cachedResult, ok := links.serializedTypes[key]
 		if ok {

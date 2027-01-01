@@ -512,6 +512,11 @@ func (t *typeTracer) DumpTypes() error {
 		return nil
 	}
 
+	// Truncate any existing file, so that the chunks below extend a clean one.
+	if err := t.fs.WriteFile(t.typesPath, ""); err != nil {
+		return err
+	}
+
 	var sb strings.Builder
 	// Write opening bracket (no newline so type ID matches line number)
 	sb.WriteString("[")
@@ -528,11 +533,19 @@ func (t *typeTracer) DumpTypes() error {
 		if i < len(types)-1 {
 			sb.WriteString(",\n")
 		}
+
+		// The file can be larger than everything the checker holds, so don't build all of it in memory.
+		if sb.Len() >= flushThreshold {
+			if err := t.fs.AppendFile(t.typesPath, sb.String()); err != nil {
+				return err
+			}
+			sb.Reset()
+		}
 	}
 
 	sb.WriteString("]\n")
 
-	return t.fs.WriteFile(t.typesPath, sb.String())
+	return t.fs.AppendFile(t.typesPath, sb.String())
 }
 
 // TypeDescriptor represents a type in the output JSON
