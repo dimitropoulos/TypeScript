@@ -572,10 +572,11 @@ func (c *EmitContext) SetDisplayTypeArguments(node *ast.Node, typeArguments *ast
 	c.display[node] = typeArguments
 }
 
-// ClearDisplayTypeArguments removes all display type arguments, so they are
-// not retained once their nodes have been printed.
-func (c *EmitContext) ClearDisplayTypeArguments() {
-	clear(c.display)
+// Reset drops all nodes created by the context's factory along with everything
+// recorded about them, so they are not retained once they have been printed.
+func (c *EmitContext) Reset() {
+	c.Factory.ReleaseArenas()
+	*c = EmitContext{Factory: c.Factory}
 }
 
 func (c *EmitContext) EmitFlags(node *ast.Node) EmitFlags {
